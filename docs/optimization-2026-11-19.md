@@ -8,21 +8,21 @@
 
 ### P1 登录没有检查微信错误码
 
-`wx/login.go` 的 `GetSession` 在 `util9s.Get` 成功后直接 `return resp, nil`。微信返回 `errcode` 或空 `openid` 时，调用方若只看 `error`，会把失败登录当成成功。
+`wx/login.go` 的 `GetSession` 已改用 `url.Values`，HTTP 状态不是 200 会返回错误，传输错误会 `stripURL`。JSON 里 `errcode != 0` 或 `openid` 为空时仍然 `return resp, nil`。调用方若只看 `error`，会把失败登录当成成功。
 
-AppSecret 拼在查询字符串里（`jscode2session` 的要求）。调用链不要记录完整 URL。
+请求用的是 `http.DefaultClient`，没有超时。AppSecret 仍在查询字符串里。错误对象已去掉 URL。
 
 ### P1 小程序码函数写死文件并退出进程
 
-`wx/code.go` 的 `GetWxaCodeUnLimit` 使用 `http.Post`（没有超时），不看状态码，然后 `os.Create("output.jpg")`。创建或写入失败时 `log.Fatal`，库会把 API 进程杀掉。函数最后 `return []byte(""), nil`，调用方拿不到图片字节。
+`wx/code.go` 的 `GetWxaCodeUnLimit` 使用 `http.Post`（没有超时）。状态码检查仍被注释掉。随后 `os.Create("output.jpg")`。创建或写入失败时 `log.Fatal`，库会把 API 进程杀掉。函数最后 `return []byte(""), nil`，调用方拿不到图片字节。
 
 ### P1 AccessToken 请求没有超时
 
-`wx/auth.go` 的 `getWxaAccessToken` 使用 `http.Get`，AppSecret 在查询字符串里。失败时循环 3 次，仍然没有超时。`GetWxaAccessTokenWithCache` 没有单飞。`ExpiresIn` 小于 300 秒时，缓存时间是负数。
+`wx/auth.go` 的 `getWxaAccessToken` 仍用 `http.Get`（旁边有 `nolint:noctx`）。传输错误已 `stripURL`。失败时循环 3 次，仍然没有超时。`GetWxaAccessTokenWithCache` 没有单飞。`ExpiresIn` 小于 300 秒时，缓存时间是负数。
 
 ## 步骤
 
-1. `GetSession` 在 `errcode != 0` 或 `openid` 为空时返回错误。补一条微信错误响应的测试。
+1. `GetSession` 在 `errcode != 0` 或 `openid` 为空时返回错误。给客户端加超时，不要用 `DefaultClient`。补一条微信错误响应的测试。
 2. `GetWxaCodeUnLimit` 用带超时的 `http.Client`，检查状态码，把图片字节返回给调用方。不要 `os.Create`，不要 `log.Fatal`。
-3. AccessToken 同样用带超时的客户端。缓存用单飞，避免并发打满微信接口。`ExpiresIn` 小于 300 时不要用负数 TTL。
-4. 日志打 appId 和错误码，不打带 secret 的 URL。
+3. AccessToken 换成带 `context` 和超时的客户端。缓存用单飞。`ExpiresIn` 小于 300 时不要用负数 TTL。
+4. 新日志只打 appId 和错误码。不要把 `stripURL` 去掉。
