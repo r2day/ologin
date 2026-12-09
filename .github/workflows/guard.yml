@@ -1,0 +1,52 @@
+name: Guard
+
+# Rejects image pushes on pull requests, credentials added in the diff,
+# and unformatted Go files in that same diff. It does not run the test
+# suite or build an image; those stay in the existing workflow.
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Workflow policy
+        run: python3 .github/scripts/guard.py policy
+
+      - name: New credentials in the diff
+        env:
+          GUARD_EVENT: ${{ github.event_name }}
+          GUARD_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GUARD_HEAD: ${{ github.sha }}
+        run: python3 .github/scripts/guard.py secrets
+
+      - name: Set up Go
+        if: hashFiles('go.mod') != ''
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: gofmt on changed Go files
+        if: hashFiles('go.mod') != ''
+        env:
+          GUARD_EVENT: ${{ github.event_name }}
+          GUARD_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GUARD_HEAD: ${{ github.sha }}
+        run: python3 .github/scripts/guard.py gofmt
